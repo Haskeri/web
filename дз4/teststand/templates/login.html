@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Вход{% endblock %}
+{% block content %}
+<div class="container">
+  <div class="card">
+    <h1>Вход</h1>
+
+    <div class="info">
+      <span class="vuln-tag">T-SS-02</span> После этого шага session ID <strong>не ротируется</strong>
+      — идентификатор, полученный до входа, остаётся действующим.
+    </div>
+
+    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+    <form method="POST">
+      <label>Email</label>
+      <input type="email" name="email" required>
+      <label>Пароль</label>
+      <input type="password" name="password" required>
+      <button type="submit">Войти</button>
+    </form>
+    <p style="margin-top:1rem;font-size:.85rem">
+      <a href="/recover">Забыли пароль?</a>
+    </p>
+  </div>
+</div>
+{% endblock %}

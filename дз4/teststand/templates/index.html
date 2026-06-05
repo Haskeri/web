@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}TestStand 3.11.1 — Главная{% endblock %}
+{% block content %}
+<div class="container">
+  <div class="card">
+    <h1>Тестовый стенд 3.11.1</h1>
+    <p style="margin-bottom:1rem;font-size:.9rem;line-height:1.6">
+      Flask-стенд с TOTP-аутентификацией и намеренно внесёнными уязвимостями
+      для верификации комплекса защиты (Глава 3).
+    </p>
+
+    <table style="width:100%;font-size:.82rem;border-collapse:collapse;margin-bottom:1.2rem">
+      <thead>
+        <tr style="background:#f0f2f5">
+          <th style="text-align:left;padding:.4rem .6rem;border:1px solid #ddd">ID</th>
+          <th style="text-align:left;padding:.4rem .6rem;border:1px solid #ddd">Уязвимость</th>
+          <th style="text-align:left;padding:.4rem .6rem;border:1px solid #ddd">Эндпоинт</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in [
+          ("T-S-01",  "Отсутствие rate limiting",               "/api/2fa/verify"),
+          ("T-SS-02", "Нет ротации session ID после 2FA",       "/login → /api/2fa/verify"),
+          ("T-SS-01", "Cookie без HttpOnly/Secure",              "Все cookie"),
+          ("T-S-05",  "Смена пароля без 2FA",                   "/api/recover"),
+          ("T-S-02",  "Клиентский challenge в WebAuthn",         "/api/webauthn/verify"),
+        ] %}
+        <tr>
+          <td style="padding:.4rem .6rem;border:1px solid #ddd"><span class="vuln-tag">{{ row[0] }}</span></td>
+          <td style="padding:.4rem .6rem;border:1px solid #ddd">{{ row[1] }}</td>
+          <td style="padding:.4rem .6rem;border:1px solid #ddd"><code>{{ row[2] }}</code></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <a href="/register" class="btn">Зарегистрироваться</a>
+    &nbsp;
+    <a href="/login" class="btn">Войти</a>
+  </div>
+</div>
+{% endblock %}

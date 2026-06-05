@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Личный кабинет{% endblock %}
+{% block content %}
+<div class="container">
+  <div class="card">
+    <h1>Личный кабинет</h1>
+    <p style="margin-bottom:1rem">Вы вошли как <strong>{{ email }}</strong>.</p>
+
+    <div class="info">
+      <span class="vuln-tag">T-SS-01</span> Откройте DevTools → Application → Cookies.<br>
+      Флаги <code>HttpOnly</code> и <code>Secure</code> у <code>session</code> не установлены:
+      cookie доступна через <code>document.cookie</code> и передаётся по HTTP.
+    </div>
+
+    <pre id="cookie-demo">document.cookie → ...</pre>
+
+    <p style="font-size:.85rem;margin-top:1rem">
+      TOTP secret из хранилища: <code>{{ user.totp_secret }}</code>
+    </p>
+
+    <a href="/logout" class="btn" style="margin-top:1.2rem;display:inline-block">Выйти</a>
+  </div>
+</div>
+<script>
+  document.getElementById('cookie-demo').textContent =
+    'document.cookie → ' + document.cookie;
+</script>
+{% endblock %}

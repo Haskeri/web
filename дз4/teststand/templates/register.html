@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Регистрация{% endblock %}
+{% block content %}
+<div class="container">
+  <div class="card">
+    <h1>Регистрация</h1>
+
+    {% if totp_uri %}
+      <div class="info">
+        Аккаунт создан. Добавьте ключ в приложение-аутентификатор.<br><br>
+        <strong>Secret (Base32):</strong> <code>{{ totp_secret }}</code><br><br>
+        <strong>OTP URI:</strong><br>
+        <code style="word-break:break-all">{{ totp_uri }}</code>
+      </div>
+      <a href="/login" class="btn">Войти</a>
+    {% else %}
+      {% if error %}<div class="error">{{ error }}</div>{% endif %}
+      <form method="POST">
+        <label>Email</label>
+        <input type="email" name="email" required>
+        <label>Пароль</label>
+        <input type="password" name="password" required>
+        <button type="submit">Создать аккаунт</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

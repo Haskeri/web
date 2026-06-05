@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Восстановление пароля{% endblock %}
+{% block content %}
+<div class="container">
+  <div class="card">
+    <h1>Восстановление пароля</h1>
+
+    <div class="info">
+      <span class="vuln-tag">T-S-05</span> Новый пароль устанавливается только по email,
+      без подтверждения через TOTP или любой второй фактор.
+    </div>
+
+    <div id="msg" style="display:none;margin-bottom:.8rem"></div>
+
+    <label>Email</label>
+    <input type="email" id="email" required>
+    <label>Новый пароль</label>
+    <input type="password" id="newpwd" required>
+    <button class="btn" onclick="recover()">Сменить пароль</button>
+  </div>
+</div>
+<script>
+async function recover() {
+  const email = document.getElementById('email').value;
+  const new_password = document.getElementById('newpwd').value;
+  const res = await fetch('/api/recover', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({email, new_password})
+  });
+  const data = await res.json();
+  const msgEl = document.getElementById('msg');
+  msgEl.style.display = 'block';
+  msgEl.style.color = data.ok ? '#27ae60' : '#c0392b';
+  msgEl.textContent = data.message || (data.ok ? 'Готово' : 'Ошибка');
+}
+</script>
+{% endblock %}
