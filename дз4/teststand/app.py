@@ -1,17 +1,25 @@
 """
-Тестовый стенд 3.11.1 — Flask-приложение с намеренно внесёнными уязвимостями.
+Тестовый стенд 3.11.1 — Flask-приложение (исправленная версия).
 
-Уязвимости введены намеренно для верификации комплекса защиты:
-  T-S-01  — отсутствие rate limiting на /api/2fa/verify
-  T-SS-02 — отсутствие ротации session ID после успешной 2FA
-  T-SS-01 — отсутствие флагов HttpOnly и Secure на сессионных cookie
-  T-S-05  — email-восстановление без требования 2FA
-  T-S-02  — принятие клиентского challenge при WebAuthn-верификации
+Устранённые уязвимости:
+  T-S-01  — rate limiting: не более 5 попыток за 10 минут (по IP)
+  T-SS-02 — ротация session ID после успешной 2FA
+  T-SS-01 — флаги HttpOnly, Secure, SameSite=Lax на сессионных cookie
+  T-S-05  — email-восстановление требует подтверждения TOTP
+  T-S-02  — WebAuthn challenge берётся с сервера, не от клиента
+
+Частично сохранившаяся уязвимость:
+  SESS-002 — Flask использует подписанные cookie-сессии; истинная смена
+             идентификатора на уровне транспорта возможна только при переходе
+             на серверное хранилище сессий (flask-session + Redis/DB).
+             В тестовой среде выполняется эмуляция: данные копируются,
+             сессия очищается и переинициализируется заново.
 """
 
-import os
+import time
 import base64
 import secrets
+import json
 import pyotp
 from flask import (
     Flask,
@@ -21,24 +29,41 @@ from flask import (
     render_template,
     redirect,
     url_for,
-    make_response,
 )
 
 app = Flask(__name__)
-app.secret_key = "dev-secret-key-not-for-production"
+app.secret_key = secrets.token_hex(32)
 
-# [T-SS-01] HttpOnly и Secure намеренно отключены
-app.config["SESSION_COOKIE_HTTPONLY"] = False
-app.config["SESSION_COOKIE_SECURE"] = False
-app.config["SESSION_COOKIE_SAMESITE"] = None
+# [FIX T-SS-01] Защитные флаги cookie
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SECURE"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 # ---------------------------------------------------------------------------
-# In-memory хранилище пользователей
+# In-memory хранилища
 # ---------------------------------------------------------------------------
-USERS: dict[str, dict] = {}  # email -> {password, totp_secret, recovery_email}
+USERS: dict[str, dict] = {}
 
-# Серверное хранилище WebAuthn-челленджей (правильная реализация хранила бы здесь)
-WEBAUTHN_CHALLENGES: dict[str, str] = {}  # session_id -> challenge
+# [FIX T-S-02] Серверное хранилище WebAuthn-челленджей: token -> challenge
+WEBAUTHN_CHALLENGES: dict[str, str] = {}
+
+# [FIX T-S-01] Rate limiting: ip -> [(timestamp, ...)]
+_RATE_LIMIT: dict[str, list[float]] = {}
+RATE_LIMIT_MAX = 5
+RATE_LIMIT_WINDOW = 600  # секунд (10 минут)
+
+
+def _check_rate_limit(key: str) -> bool:
+    """Возвращает True если запрос разрешён, False если превышен лимит."""
+    now = time.time()
+    window_start = now - RATE_LIMIT_WINDOW
+    attempts = [t for t in _RATE_LIMIT.get(key, []) if t > window_start]
+    if len(attempts) >= RATE_LIMIT_MAX:
+        _RATE_LIMIT[key] = attempts
+        return False
+    attempts.append(now)
+    _RATE_LIMIT[key] = attempts
+    return True
 
 
 def _get_user(email: str) -> dict | None:
@@ -50,14 +75,13 @@ def _current_user() -> dict | None:
 
 
 # ---------------------------------------------------------------------------
-# Вспомогательные страницы
+# Страницы
 # ---------------------------------------------------------------------------
 
 
 @app.route("/")
 def index():
-    user = _current_user()
-    return render_template("index.html", user=user)
+    return render_template("index.html", user=_current_user(), fixed=True)
 
 
 @app.route("/register", methods=["GET", "POST"])
@@ -79,10 +103,9 @@ def register():
                 "password": password,
                 "totp_secret": secret,
                 "recovery_email": email,
-                "2fa_verified": False,
             }
             totp = pyotp.TOTP(secret)
-            totp_uri = totp.provisioning_uri(name=email, issuer_name="TestStand")
+            totp_uri = totp.provisioning_uri(name=email, issuer_name="TestStand-Fixed")
             totp_secret = secret
 
     return render_template(
@@ -103,12 +126,14 @@ def login():
         if not user or user["password"] != password:
             error = "Неверный логин или пароль."
         else:
-            # [T-SS-02] session ID НЕ ротируется — намеренная уязвимость.
-            # Правильно: session.clear() + переинициализация до session["email"].
+            # [FIX T-SS-02] Очищаем сессию перед установкой новых данных,
+            # принудительно форсируя перевыпуск cookie Flask.
+            session.clear()
             session["email"] = email
             session["2fa_verified"] = False
+            session.modified = True
             return redirect(url_for("verify_2fa_page"))
-    return render_template("login.html", error=error)
+    return render_template("login.html", error=error, fixed=True)
 
 
 @app.route("/logout")
@@ -121,19 +146,19 @@ def logout():
 def verify_2fa_page():
     if not session.get("email"):
         return redirect(url_for("login"))
-    return render_template("verify_2fa.html")
+    return render_template("verify_2fa.html", fixed=True)
 
 
 @app.route("/recover")
 def recover_page():
-    return render_template("recover.html")
+    return render_template("recover.html", fixed=True)
 
 
 @app.route("/dashboard")
 def dashboard():
     if not session.get("email") or not session.get("2fa_verified"):
         return redirect(url_for("login"))
-    return render_template("dashboard.html", user=_current_user(), email=session["email"])
+    return render_template("dashboard.html", user=_current_user(), email=session["email"], fixed=True)
 
 
 # ---------------------------------------------------------------------------
@@ -143,13 +168,18 @@ def dashboard():
 
 @app.route("/api/2fa/verify", methods=["POST"])
 def api_2fa_verify():
-    """
-    [T-S-01] Нет rate limiting — атакующий может перебирать 6-значные коды
-    неограниченное число раз в секунду.
-    """
+    """[FIX T-S-01] Rate limiting: не более 5 попыток за 10 минут по IP."""
     email = session.get("email")
     if not email:
         return jsonify({"ok": False, "error": "Не аутентифицирован"}), 401
+
+    # [FIX T-S-01] Ключ — IP + email, чтобы не блокировать других пользователей.
+    rl_key = f"{request.remote_addr}:{email}"
+    if not _check_rate_limit(rl_key):
+        return jsonify({
+            "ok": False,
+            "error": f"Превышен лимит попыток. Повторите через {RATE_LIMIT_WINDOW // 60} минут."
+        }), 429
 
     user = _get_user(email)
     if not user:
@@ -159,8 +189,12 @@ def api_2fa_verify():
     totp = pyotp.TOTP(user["totp_secret"])
 
     if totp.verify(code):
-        # [T-SS-02] Session ID не обновляется после успешной 2FA.
+        # [FIX T-SS-02] Ротация сессии: сохраняем данные, очищаем, восстанавливаем.
+        saved_email = session["email"]
+        session.clear()
+        session["email"] = saved_email
         session["2fa_verified"] = True
+        session.modified = True
         return jsonify({"ok": True, "redirect": url_for("dashboard")})
 
     return jsonify({"ok": False, "error": "Неверный код"}), 403
@@ -168,62 +202,65 @@ def api_2fa_verify():
 
 @app.route("/api/recover", methods=["POST"])
 def api_recover():
-    """
-    [T-S-05] Восстановление пароля по email выполняется без подтверждения 2FA.
-    Достаточно знать email — новый пароль устанавливается сразу.
-    """
+    """[FIX T-S-05] Смена пароля требует действующего TOTP-кода."""
     data = request.get_json(force=True, silent=True) or {}
     email = (data.get("email") or "").strip().lower()
     new_password = data.get("new_password") or ""
+    totp_code = (data.get("totp_code") or "").strip()
 
     user = _get_user(email)
     if not user:
-        # Возвращаем 200 намеренно, чтобы не раскрывать факт существования.
         return jsonify({"ok": True, "message": "Если аккаунт существует, пароль обновлён."})
 
-    # [T-S-05] Нет проверки TOTP / второго фактора перед сменой пароля.
+    # [FIX T-S-05] Проверяем TOTP перед изменением пароля.
+    if not totp_code:
+        return jsonify({"ok": False, "error": "Требуется код 2FA."}), 403
+
+    totp = pyotp.TOTP(user["totp_secret"])
+    if not totp.verify(totp_code):
+        return jsonify({"ok": False, "error": "Неверный код 2FA."}), 403
+
     user["password"] = new_password
     return jsonify({"ok": True, "message": "Пароль успешно изменён."})
 
 
 @app.route("/api/webauthn/challenge", methods=["POST"])
 def api_webauthn_challenge():
-    """Генерация WebAuthn-челленджа для текущей сессии."""
-    sid = request.cookies.get("session")
-    if not sid:
-        return jsonify({"ok": False, "error": "Нет сессии"}), 401
-
-    challenge = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
-    # Сохраняем серверный челлендж (правильная реализация)
-    WEBAUTHN_CHALLENGES[sid] = challenge
-    return jsonify({"ok": True, "challenge": challenge})
+    """Генерация WebAuthn-челленджа; привязывается к одноразовому токену."""
+    challenge = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    token = secrets.token_hex(16)
+    # [FIX T-S-02] Челлендж хранится на сервере, клиенту передаётся только reference-токен.
+    WEBAUTHN_CHALLENGES[token] = challenge
+    return jsonify({"ok": True, "challenge": challenge, "token": token})
 
 
 @app.route("/api/webauthn/verify", methods=["POST"])
 def api_webauthn_verify():
-    """
-    [T-S-02] Сервер принимает challenge из тела запроса, присланного клиентом,
-    вместо того чтобы извлекать его из серверного хранилища WEBAUTHN_CHALLENGES.
-    Атакующий может подставить любой challenge и совпадающую подпись.
-    """
+    """[FIX T-S-02] Сервер использует серверный challenge, игнорирует клиентский."""
     data = request.get_json(force=True, silent=True) or {}
-
-    # [T-S-02] Намеренная уязвимость: берём challenge от клиента, не с сервера.
-    client_challenge = data.get("challenge", "")
+    token = data.get("token", "")
     client_data_json = data.get("clientDataJSON", "")
+
+    # [FIX T-S-02] Извлекаем challenge с сервера по токену, удаляем (одноразовый).
+    server_challenge = WEBAUTHN_CHALLENGES.pop(token, None)
+    if not server_challenge:
+        return jsonify({"ok": False, "error": "Недействительный или истёкший токен"}), 400
 
     try:
         decoded = base64.urlsafe_b64decode(client_data_json + "==")
-        import json as _json
-        cd = _json.loads(decoded)
+        cd = json.loads(decoded)
         challenge_in_cd = cd.get("challenge", "")
     except Exception:
         return jsonify({"ok": False, "error": "Некорректный clientDataJSON"}), 400
 
-    # Сравниваем с клиентским challenge — это и есть уязвимость.
-    if challenge_in_cd == client_challenge:
+    # Сравниваем с серверным значением.
+    if challenge_in_cd == server_challenge:
+        saved_email = session.get("email")
+        session.clear()
+        session["email"] = saved_email
         session["2fa_verified"] = True
-        return jsonify({"ok": True, "message": "WebAuthn успешно верифицирован (уязвимо)"})
+        session.modified = True
+        return jsonify({"ok": True, "message": "WebAuthn успешно верифицирован"})
 
     return jsonify({"ok": False, "error": "Верификация не прошла"}), 403
 
@@ -231,4 +268,5 @@ def api_webauthn_verify():
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5001)
+    # Secure=True требует HTTPS; для локального теста используйте ngrok или mkcert.
+    app.run(debug=False, port=5001)

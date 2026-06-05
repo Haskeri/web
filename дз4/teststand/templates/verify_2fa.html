@@ -6,9 +6,10 @@
     <h1>Двухфакторная аутентификация</h1>
 
     <div class="info">
-      <span class="vuln-tag">T-S-01</span> Эндпоинт <code>/api/2fa/verify</code>
-      не ограничивает количество запросов. Перебор 10&thinsp;6 кодов возможен без блокировки.<br><br>
-      <span class="vuln-tag">T-SS-02</span> Session ID не обновится после успешной верификации.
+      <strong>[FIX T-S-01]</strong> Эндпоинт <code>/api/2fa/verify</code> ограничивает
+      число попыток: не более 5 за 10 минут (по IP + email). При превышении — HTTP 429.<br><br>
+      <strong>[FIX T-SS-02]</strong> После успешной верификации сессия очищается
+      и переинициализируется, принудительно перевыпуская cookie.
     </div>
 
     <div id="msg" class="error" style="display:none"></div>
@@ -19,9 +20,10 @@
 
     <hr style="margin:1.5rem 0">
     <p style="font-size:.85rem;margin-bottom:.6rem">
-      <span class="vuln-tag">T-S-02</span> WebAuthn-верификация (уязвимая):
+      <strong>[FIX T-S-02]</strong> WebAuthn-верификация (исправленная):
+      сервер проверяет challenge из своего хранилища, клиентское значение игнорируется.
     </p>
-    <button class="btn" onclick="webauthnVerify()">Войти через WebAuthn (демо)</button>
+    <button class="btn" onclick="webauthnVerify()">Войти через WebAuthn (исправлено)</button>
   </div>
 </div>
 <script>
@@ -43,19 +45,19 @@ async function verify() {
 }
 
 async function webauthnVerify() {
-  // [T-S-02] Получаем challenge с сервера, но затем отправляем его обратно
-  // как часть clientDataJSON — сервер доверяет клиентскому значению.
-  const chRes = await fetch('/api/webauthn/challenge', {method:'POST'});
-  const {challenge} = await chRes.json();
+  // Получаем challenge и server-side token
+  const chRes = await fetch('/api/webauthn/challenge', {method: 'POST'});
+  const {challenge, token} = await chRes.json();
 
-  // Формируем фиктивный clientDataJSON с этим же challenge
-  const clientData = {type:'webauthn.get', challenge, origin: location.origin};
+  // Формируем clientDataJSON с серверным challenge
+  const clientData = {type: 'webauthn.get', challenge, origin: location.origin};
   const clientDataJSON = btoa(JSON.stringify(clientData));
 
+  // Отправляем token (ссылку на серверный challenge), а не сам challenge
   const res = await fetch('/api/webauthn/verify', {
     method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({challenge, clientDataJSON})
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({token, clientDataJSON})
   });
   const data = await res.json();
   const msgEl = document.getElementById('msg');
